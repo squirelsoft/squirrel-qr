@@ -1,0 +1,85 @@
+# Tailored CI for squirelsoft/squirrel-qr. Debug only; no AABs; no signing secrets.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: make test (squirrelqr)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential pkg-config make libsdl2-dev libsdl2-ttf-dev xvfb xauth libx11-dev
+      - name: Fetch pinned squirrel-core
+        env:
+          CORE_PIN_FILE: squirrel-core.pin
+        run: |
+          set -euo pipefail
+          pin=$(tr -d "[:space:]" < "$CORE_PIN_FILE")
+          git clone --filter=blob:none --no-checkout https://github.com/squirelsoft/squirrel-core.git _core
+          git -C _core sparse-checkout init --cone
+          git -C _core sparse-checkout set libs/sqgui
+          git -C _core checkout "$pin"
+          mkdir -p libs
+          for d in _core/libs/*; do
+            name=$(basename "$d")
+            rm -rf "libs/$name"
+            cp -a "$d" "libs/$name"
+          done
+          rm -rf _core
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: make test
+        run: |
+          make -C libs/sqqr test
+          make -C libs/sqgui test
+          make -C squirrelqr test
+
+  android:
+    name: Android squirrelqr
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned squirrel-core
+        env:
+          CORE_PIN_FILE: squirrel-core.pin
+        run: |
+          set -euo pipefail
+          pin=$(tr -d "[:space:]" < "$CORE_PIN_FILE")
+          git clone --filter=blob:none --no-checkout https://github.com/squirelsoft/squirrel-core.git _core
+          git -C _core sparse-checkout init --cone
+          git -C _core sparse-checkout set libs/sqgui
+          git -C _core checkout "$pin"
+          mkdir -p libs
+          for d in _core/libs/*; do
+            name=$(basename "$d")
+            rm -rf "libs/$name"
+            cp -a "$d" "libs/$name"
+          done
+          rm -rf _core
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Assemble debug APK and run unit tests
+        working-directory: squirrelqr/android
+        run: ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
